@@ -155,28 +155,28 @@ jobs:
         run: |
           VER=$(node -p "require('./src/app.json').expo.version")
           NOTES=src/RELEASE_NOTES.md
-          [ -f "$NOTES" ] || { echo "ZYX Smooth v$VER" > notes.md; NOTES=notes.md; }
-          mv out/Zyx.apk out/ZYX-Smooth.apk
-          FILES=(out/ZYX-Smooth.apk)
-          [ -f out/Zyx-unsigned.ipa ] && { mv out/Zyx-unsigned.ipa out/ZYX-Smooth-unsigned.ipa; FILES+=(out/ZYX-Smooth-unsigned.ipa); }
+          [ -f "$NOTES" ] || { echo "Tecymisut v$VER" > notes.md; NOTES=notes.md; }
+          mv out/Zyx.apk out/Tecymisut.apk
+          FILES=(out/Tecymisut.apk)
+          [ -f out/Zyx-unsigned.ipa ] && { mv out/Zyx-unsigned.ipa out/Tecymisut-unsigned.ipa; FILES+=(out/Tecymisut-unsigned.ipa); }
           gh release create "v$VER" "${FILES[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "ZYX Smooth v$VER" --notes-file "$NOTES"
+            --title "Tecymisut v$VER" --notes-file "$NOTES"
       - name: Tạo Release
         if: ${{ !contains(github.event.head_commit.message, '[release]') }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: smooth-build-${{ github.run_number }}
         run: |
-          mv out/Zyx.apk out/ZYX-Smooth.apk
-          FILES=(out/ZYX-Smooth.apk)
-          [ -f out/Zyx-unsigned.ipa ] && { mv out/Zyx-unsigned.ipa out/ZYX-Smooth-unsigned.ipa; FILES+=(out/ZYX-Smooth-unsigned.ipa); }
+          mv out/Zyx.apk out/Tecymisut.apk
+          FILES=(out/Tecymisut.apk)
+          [ -f out/Zyx-unsigned.ipa ] && { mv out/Zyx-unsigned.ipa out/Tecymisut-unsigned.ipa; FILES+=(out/Tecymisut-unsigned.ipa); }
           gh release create "$TAG" "${FILES[@]}" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "ZYX Smooth (build ${{ github.run_number }})" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Tecymisut (build ${{ github.run_number }})" \
             --notes "Bản cài song song tối ưu từ nhánh \`$GITHUB_REF_NAME\` (commit $GITHUB_SHA).
           - Cài độc lập bên cạnh bản ZYX gốc, không ghi đè và không mất dữ liệu cũ.
-          - Android: tải thẳng \`ZYX-Smooth.apk\` bên dưới rồi mở cài lên máy."
+          - Android: tải thẳng \`Tecymisut.apk\` bên dưới rồi mở cài lên máy."
 
   # ZYX Beta: one rolling pre-release "ZYX Beta" (tag beta-latest), replaced by every beta [build],
   # so the Releases page only ever shows a single beta entry next to the stable releases.
