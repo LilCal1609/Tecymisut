@@ -64,7 +64,8 @@
     ],
     "runtimeVersion": "1.1.0",
     "updates": {
-      "checkAutomatically": "ON_LOAD",
+      "enabled": false,
+      "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0,
       "requestHeaders": {
         "expo-channel-name": "preview"

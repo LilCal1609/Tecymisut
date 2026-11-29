@@ -23,13 +23,19 @@ name: Build test apps
 
 on:
   workflow_dispatch:
+    inputs:
+      only_android:
+        description: 'Chỉ build file APK cho Android (nhanh ~10 phút, bỏ qua iOS)'
+        required: false
+        default: true
+        type: boolean
   push:
 
-# Push bình thường thì 2 job bên dưới bị bỏ qua (không tốn gì), chỉ build khi lời nhắn commit có [build]
+# Push bình thường thì các job bị bỏ qua; có [apk] thì chỉ build Android APK; có [build] / [release] thì build cả Android + iOS
 
 jobs:
   android:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[release]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]') || contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[release]')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -60,6 +66,7 @@ jobs:
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ALLOW_FAILURE: true
+          SENTRY_DISABLE_AUTO_UPLOAD: ${{ secrets.SENTRY_AUTH_TOKEN == '' && 'true' || 'false' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -75,7 +82,7 @@ jobs:
           path: Zyx.apk
 
   ios:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[release]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.only_android) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[release]')))
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -125,10 +132,10 @@ jobs:
           name: Zyx-ios
           path: Zyx-unsigned.ipa
 
-  # Gom 2 file vào một bản Release (trang chính repo -> Releases ở cột phải): tải thẳng, không bị nén zip
+  # Gom file vào một bản Release (trang chính repo -> Releases ở cột phải): tải thẳng APK trên điện thoại, không bị nén zip
   release:
     needs: [android, ios]
-    if: github.ref_name != 'beta'
+    if: always() && github.ref_name != 'beta' && needs.android.result == 'success' && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -149,7 +156,9 @@ jobs:
           VER=$(node -p "require('./src/app.json').expo.version")
           NOTES=src/RELEASE_NOTES.md
           [ -f "$NOTES" ] || { echo "ZYX v$VER" > notes.md; NOTES=notes.md; }
-          gh release create "v$VER" out/Zyx.apk out/Zyx-unsigned.ipa \
+          FILES=(out/Zyx.apk)
+          [ -f out/Zyx-unsigned.ipa ] && FILES+=(out/Zyx-unsigned.ipa)
+          gh release create "v$VER" "${FILES[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "ZYX v$VER" --notes-file "$NOTES"
       - name: Tạo Release
@@ -158,12 +167,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: test-build-${{ github.run_number }}
         run: |
-          gh release create "$TAG" out/Zyx.apk out/Zyx-unsigned.ipa \
+          FILES=(out/Zyx.apk)
+          [ -f out/Zyx-unsigned.ipa ] && FILES+=(out/Zyx-unsigned.ipa)
+          gh release create "$TAG" "${FILES[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Zyx test build ${{ github.run_number }}" \
-            --notes "Bản build thử nghiệm từ nhánh \`$GITHUB_REF_NAME\` (commit $GITHUB_SHA).
-          - Android: tải \`Zyx.apk\` rồi cài thẳng lên máy.
-          - iPhone: tải \`Zyx-unsigned.ipa\`, ký và cài bằng ESign / Sideloadly."
+            --title "Zyx smooth build ${{ github.run_number }}" \
+            --notes "Bản build tối ưu từ nhánh \`$GITHUB_REF_NAME\` (commit $GITHUB_SHA).
+          - Android: tải thẳng \`Zyx.apk\` bên dưới rồi mở cài lên máy."
 
   # ZYX Beta: one rolling pre-release "ZYX Beta" (tag beta-latest), replaced by every beta [build],
   # so the Releases page only ever shows a single beta entry next to the stable releases.
@@ -222,6 +232,7 @@ jobs:
           CH: ${{ github.ref_name == 'beta' && 'beta' || ((contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[hotfix]') || contains(github.event.head_commit.message, '[stable]')) && 'production' || 'preview') }}
           CI: 1
         run: |
+          [ -z "$EXPO_TOKEN" ] && { echo "Chưa cấu hình EXPO_TOKEN → bỏ qua bước đẩy OTA update"; exit 0; }
           # Sau mỗi lần đẩy: gửi source map của bản cập nhật lên Sentry (lỗi thì bỏ qua)
           npx --yes eas-cli@latest update --channel "$CH" --platform ios --message "$MSG" --non-interactive
           npx sentry-expo-upload-sourcemaps dist || echo "Sentry: không gửi được source map iOS"
