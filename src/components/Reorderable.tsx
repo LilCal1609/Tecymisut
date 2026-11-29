@@ -34,6 +34,7 @@ const EPS = 0.5;
 // Các shared value dùng chung giữa Reorderable và từng ô
 interface Shared {
   hypOrder: SharedValue<string[]>; // thứ tự giả định theo vị trí ngón tay hiện tại
+  orderMap: Readonly<SharedValue<Record<string, number>>>; // bảng tra vị trí O(1) thay cho indexOf O(N) trong từng ô
   layout: Readonly<SharedValue<GridResult>>; // toạ độ các ô theo hypOrder
   dragId: SharedValue<string | null>; // ô đang bám theo ngón tay
   activeId: SharedValue<string | null>; // ô đang nổi (kể cả lúc đang bay vào chỗ sau khi thả)
@@ -72,18 +73,18 @@ interface CellProps {
   children: React.ReactNode;
 }
 
-function Cell({ id, fallbackIndex, width, enabled, accent, cardColor, sh, begin, onMeasure, children }: CellProps) {
-  const { hypOrder, layout, dragId, activeId, dragX, dragY, scale, lift, animate } = sh;
+const Cell = React.memo(function Cell({ id, fallbackIndex, width, enabled, accent, cardColor, sh, begin, onMeasure, children }: CellProps) {
+  const { orderMap, layout, dragId, activeId, dragX, dragY, scale, lift, animate } = sh;
   const { manual } = useReorderContext();
   const px = useSharedValue(0);
   const py = useSharedValue(0);
 
-  // Quyết định toạ độ của ô này: bám theo ngón tay nếu đang kéo, ngược lại trượt tới ô đích của nó
+  // Quyết định toạ độ của ô này: bám theo ngón tay nếu đang kéo, ngược lại trượt tới ô đích của nó (tra bảng O(1))
   useAnimatedReaction(
     () => {
       if (dragId.value === id) return { drag: true, x: dragX.value, y: dragY.value };
-      let idx = hypOrder.value.indexOf(id);
-      if (idx < 0) idx = fallbackIndex; // ô mới, hypOrder chưa kịp cập nhật
+      const mapped = orderMap.value[id];
+      const idx = mapped !== undefined ? mapped : fallbackIndex; // ô mới, orderMap chưa kịp cập nhật
       const r = layout.value.rects[idx];
       return r ? { drag: false, x: r.x, y: r.y } : null;
     },
@@ -119,7 +120,7 @@ function Cell({ id, fallbackIndex, width, enabled, accent, cardColor, sh, begin,
     opacity: activeId.value === id ? lift.value : 0,
   }));
 
-  // Giữ lâu để nhấc ô lên. Cho phép chạy cùng lúc với gesture theo dõi ngón tay ở ScrollView.
+  // Giữ lâu để nhấc ô lên. Chỉ gắn GestureDetector khi enabled = true để danh sách không sắp xếp nhẹ hơn hẳn.
   const press = useLongPressGesture({
     enabled,
     minDuration: LONG_PRESS_MS,
@@ -135,12 +136,16 @@ function Cell({ id, fallbackIndex, width, enabled, accent, cardColor, sh, begin,
       style={[styles.cell, { width }, style]}
     >
       <Animated.View pointerEvents="none" style={[styles.card, { borderColor: accent, backgroundColor: cardColor }, cardStyle]} />
-      <GestureDetector gesture={press}>
-        <View collapsable={false}>{children}</View>
-      </GestureDetector>
+      {enabled ? (
+        <GestureDetector gesture={press}>
+          <View collapsable={false}>{children}</View>
+        </GestureDetector>
+      ) : (
+        children
+      )}
     </Animated.View>
   );
-}
+});
 
 export function Reorderable<T extends { id: string }>({
   data,
@@ -189,6 +194,13 @@ export function Reorderable<T extends { id: string }>({
   const startFX = useSharedValue(0); // vị trí ngón tay lúc bắt đầu
   const startFY = useSharedValue(0);
   const scrollStart = useSharedValue(0);
+
+  const orderMap = useDerivedValue(() => {
+    const arr = hypOrder.value;
+    const m: Record<string, number> = {};
+    for (let i = 0; i < arr.length; i++) m[arr[i]] = i;
+    return m;
+  });
 
   const layout = useDerivedValue(() =>
     computeSlots(hypOrder.value, heightsSV.value, fallbackH.value, geomSV.value)
@@ -252,12 +264,12 @@ export function Reorderable<T extends { id: string }>({
   }, []);
 
   // Giữ đủ lâu trên một ô: nhấc lên và gắn với ngón tay vừa chạm xuống
-  const begin = (id: string) => {
+  const begin = useCallback((id: string) => {
     'worklet';
     const tid = candidateId.value;
     if (tid < 0 || trackedId.value >= 0 || dragId.value !== null) return;
     const order = hypOrder.value;
-    const idx = order.indexOf(id);
+    const idx = orderMap.value[id] ?? -1;
     const rect = layout.value.rects[idx];
     if (idx < 0 || !rect) return;
 
@@ -275,7 +287,7 @@ export function Reorderable<T extends { id: string }>({
     activeId.value = id;
     lift.value = withTiming(1, { duration: 120 });
     scale.value = withSpring(LIFT_SCALE, LIFT_SPRING);
-  };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mỗi khi ngón tay hoặc vị trí cuộn đổi: thẻ bám theo ngón tay và tính lại thứ tự giả định.
   // Vị trí cuộn được cộng thêm nên ngón thứ hai cuộn danh sách thì thẻ vẫn nằm dưới ngón thứ nhất.
@@ -297,7 +309,7 @@ export function Reorderable<T extends { id: string }>({
         originX.value + geomSV.value.cellWidth / 2 + dx,
         originY.value + h / 2 + dy
       );
-      if (idx >= 0 && idx !== order.indexOf(id)) hypOrder.value = moveId(order, id, idx);
+      if (idx >= 0 && idx !== (orderMap.value[id] ?? -1)) hypOrder.value = moveId(order, id, idx);
     }
   );
 
@@ -329,6 +341,11 @@ export function Reorderable<T extends { id: string }>({
     }
   );
 
+  const shared = useMemo<Shared>(
+    () => ({ hypOrder, orderMap, layout, dragId, activeId, dragX, dragY, scale, lift, animate }),
+    [hypOrder, orderMap, layout, dragId, activeId, dragX, dragY, scale, lift, animate]
+  );
+
   return (
     <View collapsable={false} style={{ height: totalHeight, opacity: ready ? 1 : 0 }}>
       {data.map((item, i) => (
@@ -340,7 +357,7 @@ export function Reorderable<T extends { id: string }>({
           enabled={enabled}
           accent={theme.colors.accent}
           cardColor={theme.colors.surface}
-          sh={{ hypOrder, layout, dragId, activeId, dragX, dragY, scale, lift, animate }}
+          sh={shared}
           begin={begin}
           onMeasure={onMeasure}
         >

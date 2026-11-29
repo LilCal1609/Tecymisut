@@ -382,6 +382,16 @@ export function playlistHas(id: string, trackId: string): boolean {
 export function getDownloads(): Map<string, string> {
   return safe(new Map(), (d) => new Map(d.getAllSync<{ track_id: string; file: string }>('SELECT track_id, file FROM downloads').map((r) => [r.track_id, r.file])));
 }
+// Kiểm tra nhanh danh sách nào có ít nhất 1 bài đã tải bằng 2 câu SQL gọn nhẹ (tránh đọc toàn bộ danh sách bài trong render)
+export function getDownloadedContainers(): { liked: boolean; playlists: Set<string> } {
+  return safe({ liked: false, playlists: new Set<string>() }, (d) => {
+    const liked = !!d.getFirstSync('SELECT 1 FROM liked l JOIN downloads x ON x.track_id = l.track_id LIMIT 1');
+    const rows = d.getAllSync<{ playlist_id: string }>(
+      'SELECT DISTINCT pt.playlist_id FROM playlist_tracks pt JOIN downloads x ON x.track_id = pt.track_id'
+    );
+    return { liked, playlists: new Set(rows.map((r) => r.playlist_id)) };
+  });
+}
 // Bài đã tải về máy (mới tải trước) — cho mục "Nhạc đã tải" lúc offline
 export function getDownloadedTracks(limit = 200): Track[] {
   return safe([], (d) =>
@@ -447,6 +457,18 @@ export function cacheGet<T>(key: string): { value: T; at: number } | null {
 
 export function cacheSet(key: string, value: unknown) {
   safe(undefined, (d) => d.runSync('INSERT OR REPLACE INTO kv (key, value, at) VALUES (?, ?, ?)', [key, JSON.stringify(value), Date.now()]));
+}
+
+// Ghi bộ nhớ đệm bất đồng bộ trên luồng nền của SQLite (dùng cho nhật ký, nhịp sống... để không chặn luồng JS)
+export async function cacheSetAsync(key: string, value: unknown): Promise<void> {
+  if (!enabled) return;
+  try {
+    const d = open();
+    if (!d) return;
+    await d.runAsync('INSERT OR REPLACE INTO kv (key, value, at) VALUES (?, ?, ?)', [key, JSON.stringify(value), Date.now()]);
+  } catch (e) {
+    console.warn('[db:async]', e);
+  }
 }
 
 export function cacheDel(key: string) {

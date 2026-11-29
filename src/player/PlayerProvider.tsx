@@ -70,6 +70,7 @@ const enqueue = (t: Track, ctx: PlayContext, auto = false): QueueItem => ({ ...t
 const AUTOPLAY_KEY = 'zyx:autoplay';
 // Phiên nghe gần nhất (hàng đợi, bài đang phát, đang nghe tới giây nào, trộn/lặp) để mở lại app nghe tiếp
 const SESSION_KEY = 'zyx:session';
+const SESSION_POS_KEY = 'zyx:session:pos';
 const SESSION_MAX = 300; // lưu tối đa 300 bài quanh bài đang phát
 type SavedSession = { queue: QueueItem[]; index: number; position: number; shuffle: boolean; repeat: Repeat };
 
@@ -117,10 +118,23 @@ interface PlayerContextValue {
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
-// Thời gian đã phát nằm riêng một chỗ: nó đổi liên tục (vài lần mỗi giây). Trước đây nằm chung với mọi thứ khác
-// nên mỗi lần đổi là cả app (mọi màn hình dùng usePlayer) vẽ lại → tụt khung hình khi đang phát nhạc.
-// Giờ chỉ thanh tiến trình đọc nó (useProgress)
-const ProgressContext = createContext(0);
+// Thời gian đã phát nằm ở kho ngoài (useSyncExternalStore) thay vì useState trong PlayerProvider:
+// mỗi lần trình phát báo giờ (~0,5s/lần) CHỈ đúng thanh thời gian (useProgress) vẽ lại, bản thân PlayerProvider
+// hoàn toàn không vẽ lại theo nhịp nhạc nữa.
+let progressVal = 0;
+const progressListeners = new Set<() => void>();
+function setProgress(v: number) {
+  if (v !== 0 && Math.abs(v - progressVal) < 0.02) return;
+  progressVal = v;
+  progressListeners.forEach((l) => l());
+}
+function subscribeProgress(l: () => void) {
+  progressListeners.add(l);
+  return () => {
+    progressListeners.delete(l);
+  };
+}
+const getProgressSnapshot = () => progressVal;
 // Đồng hồ phát nhạc phía JS: lần báo gần nhất của trình phát (thời gian, lúc báo, đang phát?).
 // Lời bài hát nội suy từ đây thay vì hỏi thẳng trình phát 12 lần/giây (hỏi trình phát có lúc bị chặn cả giây
 // khi đang nạp bài dài → luồng JS đứng hình)
@@ -154,7 +168,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [index, setIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
   bgStats.renders++; // đếm số lần vẽ lại (nhật ký nền)
   const [duration, setDuration] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -231,6 +244,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setLoading(true);
     setFailed(false);
     failedRef.current = false;
+    progressRef.current = 0;
     setProgress(0);
     setDuration(t.duration);
     const t0 = Date.now();
@@ -772,6 +786,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shuffleNext.current = null;
       indexRef.current = k;
       setIndex(k);
+      progressRef.current = 0;
       setProgress(0);
       setDuration(t.duration);
       if (t.thumb) ExpoImage.prefetch(bigThumb(t.thumb, 1200), 'memory-disk').catch(() => {});
@@ -784,7 +799,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // ---- Nhớ phiên nghe để mở lại app nghe tiếp
   const restored = useRef(false);
   const progressRef = useRef(0);
-  if (AppState.currentState === 'active') progressRef.current = progress;
   // Quay lại app: thanh thời gian nhảy tới đúng chỗ đang phát
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => {
@@ -792,26 +806,39 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
     return () => sub.remove();
   }, []);
+  const savePositionOnly = useCallback(() => {
+    if (!restored.current) return;
+    const cur = queueRef.current[indexRef.current];
+    if (!cur) return;
+    const pos = needsLoad.current ? resumeAt.current : progressRef.current;
+    AsyncStorage.setItem(SESSION_POS_KEY, `${cur.id}:${pos.toFixed(1)}`).catch(() => {});
+  }, []);
   const saveSession = useCallback(() => {
     if (!restored.current) return; // chưa đọc xong phiên cũ thì đừng ghi đè
     const q = queueRef.current;
     if (q.length === 0) return;
     const i = indexRef.current;
     const from = Math.max(0, i - Math.floor(SESSION_MAX / 3));
+    const pos = needsLoad.current ? resumeAt.current : progressRef.current;
     const data: SavedSession = {
       queue: q.slice(from, from + SESSION_MAX),
       index: i - from,
-      position: needsLoad.current ? resumeAt.current : progressRef.current,
+      position: pos,
       shuffle: shuffleRef.current,
       repeat: repeatRef.current,
     };
-    AsyncStorage.setItem(SESSION_KEY, JSON.stringify(data)).catch(() => {});
+    AsyncStorage.multiSet([
+      [SESSION_KEY, JSON.stringify(data)],
+      [SESSION_POS_KEY, `${q[i].id}:${pos.toFixed(1)}`],
+    ]).catch(() => {});
   }, []);
 
   // Mở app: đọc phiên cũ, hiện lại bài đang nghe (đang dừng) + hàng đợi, chưa nạp nhạc cho tới khi bấm phát
   useEffect(() => {
-    AsyncStorage.getItem(SESSION_KEY)
-      .then((raw) => {
+    AsyncStorage.multiGet([SESSION_KEY, SESSION_POS_KEY])
+      .then((pairs) => {
+        const raw = pairs[0]?.[1];
+        const rawPos = pairs[1]?.[1];
         if (!raw || queueRef.current.length > 0) return; // đã kịp bấm phát bài khác thì thôi
         const d = JSON.parse(raw) as SavedSession;
         if (!Array.isArray(d.queue) || d.queue.length === 0) return;
@@ -826,7 +853,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (musicSupported) audio().setLoopOne(d.repeat === 'one');
         }
         needsLoad.current = true;
-        resumeAt.current = Math.max(0, Number(d.position) || 0);
+        let savedPos = Number(d.position) || 0;
+        if (rawPos && rawPos.startsWith(`${q[i].id}:`)) {
+          const p = Number(rawPos.slice(q[i].id.length + 1));
+          if (Number.isFinite(p) && p >= 0) savedPos = p;
+        }
+        resumeAt.current = Math.max(0, savedPos);
+        progressRef.current = resumeAt.current;
         setDuration(q[i].duration);
         setProgress(resumeAt.current);
         // Lấy sẵn link bài đó để bấm phát là chạy ngay
@@ -838,18 +871,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Ghi lại khi đổi bài / hàng đợi / trộn / lặp, mỗi 10 giây khi đang phát, và khi app chuyển xuống nền
+  // Ghi danh sách hàng đợi chỉ khi đổi bài / hàng đợi / trộn / lặp hoặc xuống nền;
+  // đang phát mỗi 10 giây chỉ ghi vài byte vị trí hiện tại (không JSON.stringify 300 bài mỗi 10s)
   useEffect(() => {
     saveSession();
   }, [queue, index, shuffle, repeat, saveSession]);
   useEffect(() => {
     if (!isPlaying) {
-      saveSession(); // vừa dừng: ghi đúng chỗ đang dừng
+      savePositionOnly(); // vừa dừng: ghi đúng chỗ đang dừng
       return;
     }
-    const id = setInterval(saveSession, 10000);
+    const id = setInterval(savePositionOnly, 10000);
     return () => clearInterval(id);
-  }, [isPlaying, saveSession]);
+  }, [isPlaying, savePositionOnly]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => {
       if (st !== 'active') saveSession();
@@ -882,9 +916,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   return (
     <PlayerContext.Provider value={value}>
       <StoreContext.Provider value={store}>
-      <ProgressContext.Provider value={progress}>
         <DragContext.Provider value={dragValue}>{children}</DragContext.Provider>
-      </ProgressContext.Provider>
       </StoreContext.Provider>
     </PlayerContext.Provider>
   );
@@ -916,7 +948,7 @@ export function usePlayerPick<K extends keyof PlayerContextValue>(...keys: K[]):
 
 // Số giây đã phát của bài hiện tại (chỉ dùng ở chỗ thật sự cần hiện thời gian)
 export function useProgress() {
-  return useContext(ProgressContext);
+  return useSyncExternalStore(subscribeProgress, getProgressSnapshot);
 }
 
 export function useDrag() {

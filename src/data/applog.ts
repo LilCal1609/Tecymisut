@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
-import { cacheDel, cacheGet, cacheSet } from './db';
+import { cacheDel, cacheGet, cacheSet, cacheSetAsync } from './db';
 
 // Nhật ký của app (Cài đặt → Nhật ký): ghi mọi thứ để dò lỗi khi đang dùng
 //  - music: trình phát chính (trạng thái, đứng im, hết bài, tải lại link)
@@ -73,20 +73,21 @@ function pruneDays() {
   if (changedDays) cacheSet(DAYS_KEY, days);
 }
 
-function persistPending() {
+function persistPending(asyncWrite = false) {
   if (!pending.length || !days) return;
   const batch = pending;
   pending = [];
+  const write = asyncWrite ? (k: string, v: unknown) => void cacheSetAsync(k, v) : cacheSet;
   for (const l of batch) {
     const day = dayOf(l.t);
     const m = (days[day] ??= { day, chunks: 0, lines: 0, errors: 0, jank: 0, crashes: 0 });
     if (!tail || tail.day !== day) {
-      if (tail) cacheSet(chunkKey(tail.day, tail.idx), tail.arr); // the day changed (midnight): save the old day's chunk
+      if (tail) write(chunkKey(tail.day, tail.idx), tail.arr); // the day changed (midnight): save the old day's chunk
       const idx = Math.max(m.chunks - 1, 0);
       tail = { day, idx, arr: m.chunks ? cacheGet<LogLine[]>(chunkKey(day, idx))?.value ?? [] : [] };
     }
     if (tail.arr.length >= CHUNK) {
-      cacheSet(chunkKey(day, tail.idx), tail.arr);
+      write(chunkKey(day, tail.idx), tail.arr);
       tail = { day, idx: tail.idx + 1, arr: [] };
     }
     tail.arr.push(l);
@@ -95,8 +96,8 @@ function persistPending() {
     if (l.tag === 'error') m.errors++;
     if (l.tag === 'jank') m.jank++;
   }
-  if (tail) cacheSet(chunkKey(tail.day, tail.idx), tail.arr);
-  cacheSet(DAYS_KEY, days);
+  if (tail) write(chunkKey(tail.day, tail.idx), tail.arr);
+  write(DAYS_KEY, days);
 }
 
 function load(): LogLine[] {
@@ -128,8 +129,33 @@ export function flushLog() {
   if (!pending.length) return;
   try {
     loadDays();
-    persistPending();
+    persistPending(false);
   } catch {}
+}
+
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+function flushLogAsync() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (!pending.length) return;
+  const run = () => {
+    try {
+      loadDays();
+      persistPending(true);
+    } catch {}
+  };
+  const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+  if (ric && AppState.currentState === 'active') ric(run);
+  else run();
+}
+function scheduleFlush(delayMs = 1500) {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushLogAsync();
+  }, delayMs);
 }
 
 // Days that have a log, newest first (for Settings › Log)
@@ -199,9 +225,10 @@ export function log(tag: LogTag, msg: string) {
   arr.push(line);
   if (arr.length > MAX) arr.splice(0, arr.length - MAX);
   pending.push(line);
-  // Lỗi, hoặc app đang ở nền: lưu ngay. App bị iOS tắt ở nền thì không kịp lần lưu 5 giây sau → mất đúng mấy dòng cuối
-  // (vụ 14/11 20:46: app chết ~1 giây sau khi xuống nền, nhật ký không còn dòng nào kể chuyện gì xảy ra)
-  if (tag === 'error' || tag === 'jank' || AppState.currentState !== 'active') flushLog();
+  // Không ghi SQLite đồng bộ ngay trong lúc jank/error trên luồng chính (tránh cộng hưởng giật):
+  // đẩy sang luồng nền sau một nhịp ngắn; chỉ lúc app ở nền mới lưu sớm hơn.
+  if (AppState.currentState !== 'active') scheduleFlush(400);
+  else if (tag === 'error') scheduleFlush(1200);
   notify();
   // black box: warning signs send a log snapshot right away (see blackbox.ts)
   // Not while the app is in the background or just switching: the OS pauses the app there, which only looks like a freeze
@@ -288,13 +315,11 @@ export function installAppLog() {
   } catch {}
   log('ui', `— mở app ${ver0} (${Platform.OS} ${Platform.Version}) —${lastAlive ? ` lần trước còn chạy tới ${fmtTime(lastAlive)}` : ''}`);
 
-  // Lưu định kỳ + đánh dấu "còn sống" (chạy cả khi app ở nền mà đang phát nhạc)
+  // Lưu định kỳ bất đồng bộ (mỗi 12s thay vì 3s đồng bộ) để không chặn luồng JS gây giật ngắt quãng
   setInterval(() => {
-    flushLog(); // every 3 s: the black box keeps at most ~3 s of ordinary lines unsaved when the app dies
-    try {
-      cacheSet(ALIVE, Date.now());
-    } catch {}
-  }, 3000);
+    flushLogAsync();
+    void cacheSetAsync(ALIVE, Date.now());
+  }, 12000);
 
   // App vào nền / quay lại
   AppState.addEventListener('change', (st) => {
@@ -338,31 +363,36 @@ export function installAppLog() {
   wrap('error');
   wrap('warn');
 
-  // Khựng luồng JS: đo khoảng cách giữa các khung hình (requestAnimationFrame). CHỈ chạy khi app đang mở:
-  // ở nền, React Native vẫn gọi requestAnimationFrame liên tục bằng bộ hẹn giờ → tốn CPU vô ích
+  // Khựng luồng JS: dùng nhịp hẹn giờ nhẹ 400ms thay cho requestAnimationFrame 60–120 lần/giây
+  // (vừa giảm 30–50 lần số callback đánh thức luồng JS mỗi giây, vừa giữ nguyên dò treo checkFrameLoop)
   let last = 0;
-  let rafOn = false;
-  rafLoopOn = () => rafOn;
-  const loop = (now: number) => {
-    if (AppState.currentState !== 'active') {
-      rafOn = false;
-      last = 0;
-      return;
+  let rafTimer: ReturnType<typeof setInterval> | null = null;
+  rafLoopOn = () => rafTimer !== null;
+  const stopRaf = () => {
+    if (rafTimer !== null) {
+      clearInterval(rafTimer);
+      rafTimer = null;
     }
-    bgStats.raf++;
-    rafAt = Date.now();
-    if (last) {
-      const gap = now - last;
-      if (gap > 150 && !justResumed()) log('jank', `luồng JS khựng ${Math.round(gap)}ms${ctx ? ` · ${ctx}` : ''}${gap > 400 ? crumbsWithin(gap) : ''}`);
-    }
-    last = now;
-    requestAnimationFrame(loop);
+    last = 0;
   };
   const startRaf = () => {
-    if (rafOn) return;
-    rafOn = true;
-    last = 0;
-    requestAnimationFrame(loop);
+    if (rafTimer !== null) return;
+    last = performance.now();
+    rafAt = Date.now();
+    rafTimer = setInterval(() => {
+      if (AppState.currentState !== 'active') {
+        stopRaf();
+        return;
+      }
+      bgStats.raf++;
+      rafAt = Date.now();
+      const now = performance.now();
+      if (last) {
+        const drift = now - last - 400;
+        if (drift > 180 && !justResumed()) log('jank', `luồng JS khựng ${Math.round(drift)}ms${ctx ? ` · ${ctx}` : ''}${drift > 400 ? crumbsWithin(drift) : ''}`);
+      }
+      last = now;
+    }, 400);
   };
   startRaf();
   AppState.addEventListener('change', (st) => {
@@ -371,6 +401,8 @@ export function installAppLog() {
       // quay lại app: vẽ lại màn Nhật ký một lần
       ver++;
       subs.forEach((f) => f());
+    } else {
+      stopRaf();
     }
   });
 

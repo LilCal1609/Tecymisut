@@ -913,12 +913,13 @@ const VinylLabel = React.memo(function VinylLabel({
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
   const imgStyle = useMemo(() => ({ width: LR * 2, height: LR * 2, borderRadius: LR }), [LR]);
+  const labelPx = Math.min(840, Math.max(480, Math.round(LR * 2 * 1.35)));
   return (
     <Animated.View style={[{ position: 'absolute', left: -LR, top: -LR, width: LR * 2, height: LR * 2 }, style]}>
       <View style={[StyleSheet.absoluteFill, { borderRadius: LR, backgroundColor: color || '#333' }]} />
       {!!thumb && (
         <Animated.View style={[StyleSheet.absoluteFill, fadeStyle]}>
-          <SmartImage url={thumb} size={1200} style={imgStyle} />
+          <SmartImage url={thumb} size={labelPx} style={imgStyle} />
         </Animated.View>
       )}
     </Animated.View>

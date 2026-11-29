@@ -5,7 +5,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Stagger } from '../components/Stagger';
 import { loadTrendingSummed, parseTrendingId } from '../data/trending';
 import { FadeBottom } from '../components/FadeBottom';
-import { ActivityIndicator, Image, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, PixelRatio, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { GlassFill, glassShadow } from '../components/Glass';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -86,6 +86,8 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
   const [status, setStatus] = useState<'loading' | 'done' | 'error'>('loading');
   const [isPublic, setIsPublic] = useState(false);
   const [retry, setRetry] = useState(0);
+  // Playlist dài (> 30 bài): mặc định dùng FlatList ảo hoá để mở trang tức thì & cuộn 120fps; bấm nút sắp xếp mới bật kéo-thả
+  const [reorderMode, setReorderMode] = useState(false);
 
   // Playlist / album YouTube: tải qua mạng (một lần)
   useEffect(() => {
@@ -312,7 +314,7 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
         <Text numberOfLines={2} style={[styles.title, { color: text }]}>{info.title}</Text>
         {!!info.owner && (
           <Pressable onPress={openOwner} disabled={!info.owner.id} style={styles.owner}>
-            {!!info.owner.thumb && <Image source={{ uri: info.owner.thumb }} style={styles.ownerThumb} />}
+            {!!info.owner.thumb && <SmartImage url={info.owner.thumb} size={96} style={styles.ownerThumb} />}
             <Text numberOfLines={1} style={{ color: text, fontSize: 17, fontWeight: '600', opacity: 0.9 }}>{info.owner.name}</Text>
           </Pressable>
         )}
@@ -367,6 +369,15 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
             <Ionicons name="pencil" size={20} color={text} />
           </Pressable>
         ) : null}
+        {(local || page.source === 'liked') && rows.length > REORDER_AUTO_MAX && rows.length <= REORDER_MAX && (
+          <Pressable
+            onPress={() => setReorderMode((v) => !v)}
+            style={[styles.roundBtn, gs, reorderMode && { borderWidth: 1.5, borderColor: accentText }]}
+          >
+            {roundGlass}
+            <Ionicons name={reorderMode ? 'checkmark' : 'swap-vertical'} size={22} color={reorderMode ? accentText : text} />
+          </Pressable>
+        )}
       </View>
 
     </>
@@ -517,9 +528,17 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
     );
   }
 
-  // User playlist: hold a song and drag it up/down to reorder. Reorderable lays out every row (not virtualised),
-  // so very long playlists keep the plain list.
-  if ((local || page.source === 'liked') && rows.length > 0 && rows.length <= REORDER_MAX) {
+  // User playlist: hold a song and drag it up/down to reorder.
+  // - Trong lúc trang đang trượt mở (!entered): luôn dùng FlatList 6 dòng đầu để không khựng animation mở trang.
+  // - Playlist ngắn (<= 30 bài): mở trang xong tự cho giữ-kéo luôn.
+  // - Playlist dài (31..300 bài, vd Liked Songs / import Spotify): mặc định dùng FlatList ảo hoá siêu mượt, bấm nút ⇅ mới bật kéo-thả.
+  const canDragHere =
+    entered &&
+    (local || page.source === 'liked') &&
+    rows.length > 0 &&
+    rows.length <= REORDER_MAX &&
+    (rows.length <= REORDER_AUTO_MAX || reorderMode);
+  if (canDragHere) {
     // ids stay the same across a reorder (track id + nth copy of it), so rows don't re-mount when the order is saved
     const seen = new Map<string, number>();
     const items = rows.map((r, i) => {
@@ -564,7 +583,10 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
         keyExtractor={(r, i) => `${r.id}:${r.position ?? i}`}
         ListHeaderComponent={Header}
         ListFooterComponent={Footer}
-        initialNumToRender={14}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={{ paddingHorizontal: pad.left + 16, paddingBottom: pad.bottom + pad.endPadding }}
         ItemSeparatorComponent={popMode.on ? undefined : () => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: border }} />}
         extraData={rowExtra}
@@ -574,6 +596,7 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
   );
 }
 
+const REORDER_AUTO_MAX = 30;
 const REORDER_MAX = 300;
 
 type Handlers = React.MutableRefObject<{ play: (r: Row) => void; menu: (r: Row) => void; like: (r: Row) => void }>;
@@ -609,7 +632,7 @@ const SongRow = React.memo(function SongRow({
       {/* Album: các bài cùng ảnh bìa nên bỏ ảnh đi (giống Spotify); playlist thì giữ ảnh từng bài */}
       {showThumb &&
         (item.thumb ? (
-          <Image source={{ uri: item.thumb }} style={[styles.thumb, { backgroundColor: colors.surface }, popThumb()]} />
+          <SmartImage url={item.thumb} size={120} style={[styles.thumb, { backgroundColor: colors.surface }, popThumb()]} />
         ) : (
           <View style={[styles.thumb, { backgroundColor: colors.surface }, popThumb()]} />
         ))}

@@ -8,8 +8,9 @@
 import { Platform } from 'react-native';
 import { log } from '../../data/applog';
 
-const K = 1.2; // độ nét: điểm ảnh trên mỗi điểm màn hình (rãnh mảnh nên không cần nét bằng màn hình)
-const VER = 1; // đổi cách vẽ thì tăng số này để vẽ lại
+const K = 1.0; // độ nét vừa khít điểm màn hình (giảm ~55% RAM giải mã ảnh đĩa so với 1500px cũ mà rãnh vẫn mịn)
+const MAX_HALF = 540; // trần tối đa 1080×1080px (~4.4MB thay vì ~9.2MB)
+const VER = 2; // đổi cách vẽ thì tăng số này để vẽ lại
 const mem = new Map<number, string>();
 const pending = new Map<number, Promise<string | null>>();
 
@@ -40,13 +41,14 @@ async function build(R: number): Promise<string | null> {
     }
     const t0 = Date.now();
     const { Skia, vec, TileMode } = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
-    const half = Math.round((R + discPad) * K);
+    const half = Math.min(MAX_HALF, Math.round((R + discPad) * K));
+    const scaleK = half / Math.max(1, R + discPad);
     const N = half * 2;
     const surf = Skia.Surface.Make(N, N);
     if (!surf) return null;
     const c = surf.getCanvas();
     const C = vec(half, half);
-    const r = R * K;
+    const r = R * scaleK;
     const fill = (shader: ReturnType<typeof Skia.Shader.MakeRadialGradient>, rad: number) => {
       const p = Skia.Paint();
       p.setShader(shader);
@@ -66,10 +68,10 @@ async function build(R: number): Promise<string | null> {
       p.setColor(Skia.Color(col));
       c.drawCircle(half, half, rad, p);
     };
-    for (let rr = 0.84 * r + 4 * K; rr < r - K; rr += 3 * K) stroke(rr, K, 'rgba(255,255,255,0.035)');
+    for (let rr = 0.84 * r + 4 * scaleK; rr < r - scaleK; rr += 3 * scaleK) stroke(rr, scaleK, 'rgba(255,255,255,0.035)');
     stroke(r * 0.875, r * 0.004, 'rgba(255,255,255,0.05)');
     stroke(r * 0.934, r * 0.003, 'rgba(255,255,255,0.04)');
-    stroke(r - 0.5 * K, K, 'rgba(255,255,255,0.06)');
+    stroke(r - 0.5 * scaleK, scaleK, 'rgba(255,255,255,0.06)');
     surf.flush();
     const bytes = surf.makeImageSnapshot().encodeToBytes();
     file.create({ overwrite: true });

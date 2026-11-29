@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useActionSheet } from '../components/ActionSheet';
 import { useOffline } from '../data/net';
 import { isDownloaded, setOnlyDownloaded, useDownloads, useOnlyDownloaded } from '../data/downloads';
-import { getLikedTracks, getPlaylistTracks } from '../data/db';
+import { getDownloadedContainers, useDbVersion } from '../data/db';
 import { Alert, Image, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { holdPortrait, releasePortrait } from '../data/images';
 import RNMaskedView from '@react-native-masked-view/masked-view';
@@ -201,12 +201,9 @@ export function LibraryScreen() {
   const onlyDl = useOnlyDownloaded() || offlineNow;
   const enter = useRotateEnter();
   useRenderProbe('Thư viện', { theme, landscape, t, profile, pad, width, height, library, push, onlyDl });
-  useDownloads(); // tải xong / xoá bài thì vẽ lại, danh sách lọc theo trạng thái mới
-  const hasDownloads = (i: Item) => {
-    if (i.kind === 'liked') return getLikedTracks().some((x) => isDownloaded(x.id));
-    if (i.kind === 'local') return getPlaylistTracks(i.id.replace(/^local:/, '')).some((x) => isDownloaded(x.id));
-    return false;
-  };
+  const dlVer = useDownloads(); // tải xong / xoá bài thì vẽ lại, danh sách lọc theo trạng thái mới
+  const dbv = useDbVersion();
+  const dlContainers = useMemo(() => (onlyDl ? getDownloadedContainers() : null), [onlyDl, dbv, dlVer]);
   const baseItems = useMemo(() => {
     let list = ordered.filter(matches);
     const q = query.trim().toLowerCase();
@@ -214,7 +211,14 @@ export function LibraryScreen() {
     if (sort === 'alpha') list = [...list].sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
     return list;
   }, [ordered, filter, query, sort, t]); // eslint-disable-line react-hooks/exhaustive-deps
-  const items = onlyDl ? baseItems.filter(hasDownloads) : baseItems;
+  const items = useMemo(() => {
+    if (!onlyDl || !dlContainers) return baseItems;
+    return baseItems.filter((i) => {
+      if (i.kind === 'liked') return dlContainers.liked;
+      if (i.kind === 'local') return dlContainers.playlists.has(i.id.replace(/^local:/, ''));
+      return false;
+    });
+  }, [onlyDl, dlContainers, baseItems]);
 
   // Chỉ cho kéo đổi thứ tự khi đang xem đủ danh sách theo thứ tự của mình
   const reorderable = (filter === 'all' || filter === 'playlist') && query.trim() === '' && sort === 'recents' && !onlyDl;

@@ -334,8 +334,8 @@ function VinylNowPlaying({ onClose }: { onClose: () => void }) {
     prev();
   }, [prev]);
 
-  // Các phần dựng sẵn bằng useMemo: chỉ dựng lại khi chính nó đổi
-  const lyricsNode = useMemo(() => <LyricsView status={lyr.status} lyrics={lyr.lyrics} onSeek={seekTo} fadeStops={[0.3, 0.6]} />, [lyr.status, lyr.lyrics, seekTo]);
+  // Các phần dựng sẵn bằng useMemo: chỉ dựng lại khi chính nó đổi (truyền visible={showLyrics} để tắt đồng hồ lời lúc ẩn)
+  const lyricsNode = useMemo(() => <LyricsView visible={showLyrics} status={lyr.status} lyrics={lyr.lyrics} onSeek={seekTo} fadeStops={[0.3, 0.6]} />, [showLyrics, lyr.status, lyr.lyrics, seekTo]);
   const volume = useMemo(() => <VolumeBar vertical />, []);
   const likeNode = useMemo(
     () => (
@@ -983,8 +983,8 @@ function ClassicNowPlaying({ onClose }: { onClose: () => void }) {
                 }
               >
                 <View style={{ flex: 1, marginHorizontal: 30 }}>
-                  {/* Lời có ngay từ lần vẽ đầu (đã tải thì lấy từ bộ nhớ), không phải chờ */}
-                  <LyricsView status={lyr.status} lyrics={lyr.lyrics} onSeek={seekTo} focus={lyricFocus} fade={false} ink={POP && !POP_DARK ? '#111111' : undefined} mark={POP && !POP_DARK ? '#D4F25A' : undefined} />
+                  {/* Lời có ngay từ lần vẽ đầu (đã tải thì lấy từ bộ nhớ), dừng đồng hồ 80ms khi showLyrics = false */}
+                  <LyricsView visible={showLyrics} status={lyr.status} lyrics={lyr.lyrics} onSeek={seekTo} focus={lyricFocus} fade={false} ink={POP && !POP_DARK ? '#111111' : undefined} mark={POP && !POP_DARK ? '#D4F25A' : undefined} />
                 </View>
               </MaskedView>
             </RAnimated.View>

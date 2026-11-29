@@ -103,7 +103,7 @@ export const SQUIRCLE = { borderCurve: 'continuous' as const };
 // smaller things (chips, small buttons) get a slightly shorter shadow
 const popShadowOffset = (radius: number) => Math.max(3, Math.round(popMode.offset * (radius <= 20 ? 0.75 : 1)));
 
-export function GlassFill({
+export const GlassFill = React.memo(function GlassFill({
   radius = 0,
   solid = 0,
   slab = false,
@@ -130,6 +130,9 @@ export function GlassFill({
   const material: GlassMaterial = forceMaterial ?? theme.glass.material ?? 'clear';
   const dark = glassTint === 'dark';
   const real = Platform.OS !== 'web';
+  const ios = Platform.OS === 'ios';
+  // Chỉ bật BlurView hệ thống trên iOS (trên Android BlurView chồng lên nền Skia rất nặng và dễ giật khung hình)
+  const useNativeBlur = ios;
   // ---- Pop: a flat card with a thick ink outline (the hard shadow comes from glassShadow on the outer view).
   // Glass Lab passes an explicit material to compare glass types, so it keeps drawing glass
   if (theme.style === 'pop' && !forceMaterial) {
@@ -154,8 +157,8 @@ export function GlassFill({
     return (
       <>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, overflow: 'hidden' }]}>
-          {real && <BlurView intensity={Math.round(10 + 30 * g.level)} tint="dark" style={StyleSheet.absoluteFill} />}
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(8,8,20,${(0.22 + 0.4 * g.level + solid * 0.1 + (Platform.OS === 'android' ? 0.15 : 0)).toFixed(2)})` }]} />
+          {useNativeBlur && <BlurView intensity={Math.round(10 + 30 * g.level)} tint="dark" style={StyleSheet.absoluteFill} />}
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(8,8,20,${(0.22 + 0.4 * g.level + solid * 0.1 + (Platform.OS === 'android' ? 0.18 : 0)).toFixed(2)})` }]} />
         </View>
         <View
           pointerEvents="none"
@@ -171,31 +174,38 @@ export function GlassFill({
 
   // ---- Frosted: the system's thick blur material
   if (material === 'frost') {
-    const ios = Platform.OS === 'ios';
     return (
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, overflow: 'hidden' }]}>
-        {/* Thanh "Độ mờ kính" chỉnh cả độ nhoè lẫn độ đặc: kéo về trái = vật liệu mỏng, nhoè nhẹ, trong (thấy nền phía sau);
-            kéo về phải = vật liệu dày, đặc như màn đa nhiệm. (Bản đầu luôn dùng vật liệu dày nhất ở cường độ tối đa → đặc, không chỉnh được) */}
-        {real && (
+        {/* Thanh "Độ mờ kính" chỉnh cả độ nhoè lẫn độ đặc: trên iOS dùng vật liệu mờ hệ thống, trên Android dùng nền kính bán trong */}
+        {useNativeBlur && (
           <BlurView
-            intensity={Math.round(ios ? 35 + 65 * g.level : 25 + 50 * g.level)}
+            intensity={Math.round(35 + 65 * g.level)}
             tint={
-              ios
-                ? g.level < 0.34
-                  ? dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'
-                  : g.level < 0.67
-                  ? dark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'
-                  : dark ? 'systemMaterialDark' : 'systemMaterialLight'
-                : dark ? 'dark' : 'light'
+              g.level < 0.34
+                ? dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'
+                : g.level < 0.67
+                ? dark ? 'systemThinMaterialDark' : 'systemThinMaterialLight'
+                : dark ? 'systemMaterialDark' : 'systemMaterialLight'
             }
             style={StyleSheet.absoluteFill}
           />
         )}
-        {/* nhuộm nhẹ màu theme, đậm dần theo thanh "Độ mờ kính" */}
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: real ? `rgba(${glassRgb},${(0.12 + 0.28 * g.level + solid * 0.08 + (ios ? 0 : 0.2)).toFixed(2)})` : theme.colors.surface }]} />
-        {/* viền sáng mảnh, sáng hơn ở nửa trên */}
-        <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, borderWidth: StyleSheet.hairlineWidth, borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }]} />
-        {!noRim && (
+        {/* nhuộm nhẹ màu theme, đậm dần theo thanh "Độ mờ kính" (Android tăng độ đục để giữ cảm giác kính mờ đặc mà không tốn GPU blur) */}
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: real ? `rgba(${glassRgb},${Math.min(0.92, 0.12 + 0.28 * g.level + solid * 0.08 + (ios ? 0 : 0.34 + 0.18 * g.level)).toFixed(2)})` : theme.colors.surface }]} />
+        {/* viền sáng mảnh */}
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            SQUIRCLE,
+            {
+              borderRadius: radius,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: dark ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.08)',
+              ...(inside && !noRim ? { borderTopColor: dark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.55)' } : null),
+            },
+          ]}
+        />
+        {!noRim && !inside && (
           <LinearGradient
             colors={[dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.35)', 'rgba(255,255,255,0)']}
             locations={[0, 0.35]}
@@ -223,16 +233,16 @@ export function GlassFill({
     );
   }
 
-  // ---- Self-drawn glass (everything inside pages): each material has its own clear signature so the choice in
-  // Theme Studio is visible across the whole app, modelled on the dock's real Liquid Glass:
-  //  clear  — almost no blur or tint, strong edge light (lens rim) and a bright diagonal reflection
+  // ---- Self-drawn glass (everything inside pages):
+  // Thẻ con bên trong trang cuộn (`inside`) dùng bản rút gọn 2–3 lớp (bỏ MaskedView + gradient phụ) để hàng chục thẻ cuộn mượt 120fps;
+  // các tấm nổi độc lập bên ngoài (`!inside`: Dock, MiniPlayer, QueueSheet...) giữ nguyên đủ lớp phản xạ & MaskedView.
   const P = { blur: 3 + g.level * 14, tintA: 0.02 + 0.18 * g.level, sheen: 0.28, glow: `inset 0px 0px 14px rgba(255,255,255,${dark ? 0.16 : 0.28})` }; // clear
-  const androidBoost = Platform.OS === 'android' ? 0.2 : 0;
+  const androidBoost = Platform.OS === 'android' ? 0.22 : 0;
   const a = Math.max(solid * (0.55 + 0.45 * g.level), P.tintA + androidBoost);
   const tint = `rgba(${glassRgb},${Math.min(0.92, a).toFixed(2)})`;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, overflow: 'hidden' }]}>
-      {real && <BlurView intensity={Math.round(P.blur)} tint={dark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />}
+      {useNativeBlur && <BlurView intensity={Math.round(P.blur)} tint={dark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: real ? tint : theme.colors.surface }]} />
       {/* diagonal reflection on the glass surface (strongest on clear) */}
       <LinearGradient
@@ -242,35 +252,45 @@ export function GlassFill({
         end={{ x: 1, y: 0.75 }}
         style={StyleSheet.absoluteFill}
       />
-      {/* lens edge: light caught inside the rim of the glass */}
-      {!noRim && <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, boxShadow: P.glow }]} />}
-      {/* mép dày: dải sáng mờ ở mép trên, dải tối ở mép dưới */}
-      {!noRim && <LinearGradient
+      {/* lens edge & mép dày chỉ bật cho các tấm kính lớn ngoài trang cuộn (!inside) */}
+      {!noRim && !inside && <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, boxShadow: P.glow }]} />}
+      {!noRim && !inside && <LinearGradient
         colors={[dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.5)', 'rgba(255,255,255,0)', 'rgba(0,0,0,0)', dark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.08)']}
         locations={[0, 0.18, 0.82, 1]}
         style={StyleSheet.absoluteFill}
       />}
-      {/* cạnh kính: viền mảnh đều bốn phía + viền sáng hơn ở nửa trên (ánh đèn từ trên) */}
-      <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, borderWidth: slab && !noRim ? 1 : StyleSheet.hairlineWidth, borderColor: noRim ? (dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)') : slab ? (dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.6)') : border }]} />
-      {slab && !noRim && Platform.OS !== 'web' && (
+      {/* cạnh kính: viền mảnh đều bốn phía + viền sáng hơn ở mép trên */}
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          SQUIRCLE,
+          {
+            borderRadius: radius,
+            borderWidth: slab && !noRim ? 1 : StyleSheet.hairlineWidth,
+            borderColor: noRim ? (dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)') : slab ? (dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.6)') : border,
+            ...(inside && slab && !noRim ? { borderTopColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.78)' } : null),
+          },
+        ]}
+      />
+      {!inside && slab && !noRim && ios && (
         <MaskedView style={StyleSheet.absoluteFill} maskElement={<LinearGradient colors={['#000', 'transparent']} locations={[0, 0.55]} style={{ flex: 1 }} />}>
           <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, borderWidth: 1, borderColor: dark ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.8)' }]} />
         </MaskedView>
       )}
     </View>
   );
-}
+});
 
 // Ảnh bìa là chính tấm kính (mini player): mặt ảnh đặc, không trong suốt, còn phần "kính" nằm ở mép và góc —
 // như ảnh được đúc trong một khối kính dày đặt trên mặt bàn:
-//  1. vành khúc xạ: dải mép rộng ~8% cạnh hiện lại chính ảnh đó nhưng phóng to + nhoè (ánh sáng bẻ cong qua mép vát)
+//  1. vành khúc xạ: dải mép rộng ~8% cạnh hiện lại chính ảnh đó nhưng phóng to + nhoè (chỉ bật trên iOS, Android bỏ 2 MaskedView để mượt)
 //  2. mép vát: sáng ở góc trên trái (đèn chiếu từ trên), tối dần về góc dưới phải
 //  3. đường cạnh: viền sáng mảnh bắt sáng ở mép ngoài + một đường mảnh nơi mép vát gặp mặt phẳng
 //  4. vệt phản chiếu chéo nhẹ trên mặt
 // Bóng đổ do khung bên ngoài lo (glassShadow)
-export function ArtSlab({ track, size, radius }: { track: Track; size: number; radius: number }) {
+export const ArtSlab = React.memo(function ArtSlab({ track, size, radius }: { track: Track; size: number; radius: number }) {
   const E = Math.max(4, Math.round(size * 0.085)); // bề rộng mép vát
-  const masks = Platform.OS !== 'web';
+  const masks = Platform.OS === 'ios';
   const round = [StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius }];
   const ring = (w: number) => <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, borderWidth: w, borderColor: '#000' }]} />;
   return (
@@ -334,4 +354,4 @@ export function ArtSlab({ track, size, radius }: { track: Track; size: number; r
       />
     </View>
   );
-}
+});

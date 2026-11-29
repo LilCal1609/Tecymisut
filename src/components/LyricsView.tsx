@@ -220,6 +220,7 @@ function LyricsViewInner({
   focus,
   fade = true,
   fadeStops,
+  visible = true,
 }: {
   status: 'idle' | 'loading' | 'done';
   lyrics: Lyrics | null;
@@ -232,6 +233,8 @@ function LyricsViewInner({
   // [hết vùng mờ trên, bắt đầu vùng mờ dưới] theo phần khung (0..1). Dải mờ dài + mềm → chữ hiện dần từ dưới lên rồi tan dần ở
   // trên, không thấy "cái hộp" (player Đĩa than dùng). Mặc định dải mờ ngắn 12%
   fadeStops?: [number, number];
+  // false khi khung lời đang đóng ẩn (vd đang xem mặt đĩa than): dừng hẳn bộ hẹn giờ 80ms và ngừng cuộn/đổi sáng ngầm
+  visible?: boolean;
 }) {
   const ink = useInk();
   const { track, duration } = usePlayerPick('track', 'duration');
@@ -286,10 +289,15 @@ function LyricsViewInner({
   const [cur, setCur] = useState(() => (synced ? currentIndex(rows, readTime() + offset) : -1));
   const curRef = useRef(cur);
   curRef.current = cur;
+  const wasVisible = useRef(visible);
   useEffect(() => {
     if (!synced) {
       setCur(-1);
       return;
+    }
+    if (!visible) {
+      wasVisible.current = false;
+      return; // khung lời đang ẩn: dừng hẳn timer 80ms, tránh đánh thức JS 12,5 lần/giây và cuộn ngầm gây giật đĩa than
     }
     const tick = () => {
       if (AppState.currentState !== 'active') return; // ở nền / tắt màn hình: không đọc thời gian, không vẽ lại lời
@@ -297,10 +305,19 @@ function LyricsViewInner({
       const i = currentIndex(rows, readTime() + offsetRef.current);
       setCur((c) => (c === i ? c : i));
     };
-    tick();
+    // Vừa mở khung lời lại: nhảy tức thì tới câu đang hát ở khung hình đầu tiên, không cuộn trượt cả đoạn dài
+    if (!wasVisible.current) {
+      wasVisible.current = true;
+      const i = currentIndex(rows, readTime() + offsetRef.current);
+      curRef.current = i;
+      setCur(i);
+      if (i >= 0) requestAnimationFrame(() => scrollToLine(i, false));
+    } else {
+      tick();
+    }
     const id = setInterval(tick, TICK_MS);
     return () => clearInterval(id);
-  }, [rows, synced]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, synced, visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scrollToLine = (i: number, animated: boolean) => {
     const y = ys.current[i];

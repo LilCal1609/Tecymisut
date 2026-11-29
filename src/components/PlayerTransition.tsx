@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Platform, StyleSheet, View } from 'react-native';
+import { InteractionManager, Platform, StyleSheet, View } from 'react-native';
+import { onBootSettled } from '../music/lazy';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { hapticSnap } from './haptics';
@@ -419,24 +420,35 @@ export function PlayerTransition({ open, onClose, onClosed, onOpened, onReopen, 
   }, []);
   useEffect(() => {
     if (mounted) return setFrozen(false);
-    // Đợi hẳn một lúc sau khi thu về mới đóng băng: đóng băng = ẩn cả cây màn player trên luồng giao diện (tốn vài
-    // chục ms) — làm ngay lúc vừa thu về thì rơi đúng khoảnh khắc cuối của chuyển động → thấy khựng một cái
-    const id = setTimeout(() => setFrozen(true), 1200);
-    return () => clearTimeout(id);
+    // Đợi lúc người dùng ngừng tương tác (đổi tab, cuộn...) rồi mới đóng băng cây NowPlayingScreen, tránh khựng 1–2s lúc vừa đóng player rồi bấm dock
+    let task: { cancel: () => void } | null = null;
+    const id = setTimeout(() => {
+      task = InteractionManager.runAfterInteractions(() => {
+        if (!mountedRef.current) setFrozen(true);
+      });
+    }, 1000);
+    return () => {
+      clearTimeout(id);
+      task?.cancel();
+    };
   }, [mounted]);
   useEffect(() => {
     liveSV.value = mounted ? 1 : 0;
   }, [mounted, liveSV]);
-  // Hâm nóng (vừa chạm vào mini player, chưa nhấc tay): làm sẵn mọi việc nặng TRƯỚC khi hiệu ứng mở chạy —
-  // bỏ đóng băng, hiện lại cả cây màn player (trong suốt, chưa thấy gì), bật active (đồng hồ lời, nền xoay...).
-  // Trước đây những việc này dồn vào đúng lúc player bắt đầu nở ra → một khung hình 50–130ms giữa hiệu ứng (~65fps)
+  // Dựng sẵn màn player SAU KHI phiên phát YouTube lúc khởi động đã xong, không tranh luồng JS ở vài giây đầu mới mở app
   useEffect(() => {
-    const t = setTimeout(() => {
-      const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
-      if (ric) ric(() => setPre(true));
-      else setPre(true);
-    }, 2500);
-    return () => clearTimeout(t);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = onBootSettled(() => {
+      timer = setTimeout(() => {
+        const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+        if (ric) ric(() => setPre(true));
+        else setPre(true);
+      }, 800);
+    });
+    return () => {
+      unsub();
+      if (timer) clearTimeout(timer);
+    };
   }, []);
   // Vừa dựng sẵn: thức một lúc cho cả cây kịp vẽ ra, rồi ngủ lại (giống lúc vừa đóng player)
   useEffect(() => {
@@ -487,10 +499,7 @@ export function PlayerTransition({ open, onClose, onClosed, onOpened, onReopen, 
         )}
         <Animated.View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }, artClip]}>
           {track.thumb ? (
-            <>
-              <Image source={{ uri: track.thumb }} resizeMode="cover" style={StyleSheet.absoluteFill} />
-              <SmartImage url={track.thumb} size={600} style={StyleSheet.absoluteFill} />
-            </>
+            <SmartImage url={track.thumb} size={600} style={StyleSheet.absoluteFill} />
           ) : (
             <View style={[StyleSheet.absoluteFill, { backgroundColor: track.color }]} />
           )}

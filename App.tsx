@@ -48,7 +48,7 @@ import { GlassInside } from './src/components/Glass';
 import { scheduleOnRN } from 'react-native-worklets';
 import { AppBackground } from './src/components/AppBackground';
 import { AmbientEffect } from './src/components/AmbientLayer';
-import { musicSupported, ytmusic } from './src/music/lazy';
+import { musicSupported, markBootSettled, onBootSettled, ytmusic } from './src/music/lazy';
 import { ThemeTransition } from './src/theme/ThemeTransition';
 import { ThemeStudioScreen } from './src/screens/ThemeStudioScreen';
 import { AppUpdater } from './src/components/AppUpdater';
@@ -211,9 +211,8 @@ function Root() {
   const [playerUp, setPlayerUp] = useState(false);
   useEffect(() => {
     if (tab === 'player') setPlayerUp(true);
-    else setAmbientOff(false); // bắt đầu đóng player: hiệu ứng nền chạy lại ngay, trong lúc nền rõ dần
   }, [tab]);
-  // Hiệu ứng nền chỉ dừng khi player đã phóng to xong hẳn (đang phóng to vẫn chạy, chỉ bị mờ đi)
+  // Hiệu ứng nền tạm dừng suốt lúc player đang mở / đang thu nhỏ; chỉ chạy lại sau khi player đã thu về xong hẳn (onClosed)
   const [ambientOff, setAmbientOff] = useState(false);
   const navActions = useNav();
   const stack = useNavStack();
@@ -289,9 +288,6 @@ function Root() {
   useEffect(() => {
     let off = false;
     let timer: ReturnType<typeof setTimeout>;
-    // Chờ lúc rảnh, nhưng tối đa 1,5 giây: requestIdleCallback có thể KHÔNG BAO GIỜ chạy khi màn hình luôn có chuyển động
-    // (hiệu ứng nền, đĩa xoay...) → trước đây tab dựng sẵn cuối cùng (Tìm kiếm) bị kẹt ở trạng thái "đang dựng sẵn", không được
-    // đóng băng, nên bị vẽ lại 3 lần mỗi lần xoay máy / đổi theme dù không ai thấy (log 20/11 12:29: 60–80ms mỗi lần)
     const ric = (cb: () => void) => {
       let done = false;
       const once = () => {
@@ -314,11 +310,16 @@ function Root() {
       visited.add(id);
       log('ui', `dựng sẵn tab: ${id}`);
       startTransition(() => setPreTab(id));
-      timer = setTimeout(() => ric(step), 1000);
+      timer = setTimeout(() => ric(step), 1400);
     };
-    timer = setTimeout(() => ric(step), 4000);
+    // Chờ phiên phát YouTube (tác vụ nặng nhất lúc khởi động) chạy xong rồi mới lần lượt dựng sẵn các tab ẩn,
+    // tránh dồn việc nặng làm đơ màn hình trong vài giây đầu sau khi mở app.
+    const unsub = onBootSettled(() => {
+      if (!off) timer = setTimeout(() => ric(step), 2200);
+    });
     return () => {
       off = true;
+      unsub();
       clearTimeout(timer);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -332,8 +333,8 @@ function Root() {
       <StatusBar barStyle={theme.colors.statusBar} />
       {/* Nền chung: màu của bộ màu, ảnh/GIF hoặc video người dùng chọn */}
       <AppBackground />
-      {/* Hiệu ứng nền (tuyết, lá, cá, hạt cà phê): chạy liên tục sau mọi trang, chỉ dừng khi mở Player */}
-      <AmbientEffect paused={ambientOff} />
+      {/* Hiệu ứng nền (tuyết, lá, cá, hạt cà phê): tạm dừng nhịp vẽ suốt lúc mở / đóng Player, ẩn hẳn khi Player đã che kín */}
+      <AmbientEffect paused={playerUp || ambientOff} hidden={ambientOff && tab === 'player'} />
       {Platform.OS !== 'web' && <JankMonitor />}
       <CoverTintSync />
       <UpdateNotice />
@@ -415,7 +416,16 @@ function Root() {
           ) : (
             <FloatingDock active={tab} onChange={go} hidden={tab === 'player'} />
           )}
-          <PlayerTransition open={tab === 'player'} onReopen={() => setTab('player')} onClose={() => setTab(lastTab)} onClosed={() => setPlayerUp(false)} onOpened={() => setAmbientOff(true)}>
+          <PlayerTransition
+            open={tab === 'player'}
+            onReopen={() => setTab('player')}
+            onClose={() => setTab(lastTab)}
+            onClosed={() => {
+              setPlayerUp(false);
+              setAmbientOff(false);
+            }}
+            onOpened={() => setAmbientOff(true)}
+          >
           <NowPlayingMemo onClose={closePlayer} />
         </PlayerTransition>
       </View>
@@ -482,7 +492,8 @@ function Boot({ children }: { children: React.ReactNode }) {
       done = true;
       setReady(true);
       const shownAt = Date.now() - t0;
-      // phiên phát nhạc: đợi giao diện vẽ xong và đứng yên rồi mới tạo
+      // phiên phát nhạc: đợi giao diện vẽ xong và đứng yên rồi mới tạo; xong thì báo markBootSettled cho Player / Tab dựng sẵn
+      const bootSafety = setTimeout(markBootSettled, 9000);
       setTimeout(() => {
         const idle: (cb: () => void) => void = (globalThis as any).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 0));
         idle(() => {
@@ -492,8 +503,15 @@ function Boot({ children }: { children: React.ReactNode }) {
             ytmusic()
               .getSession()
               .catch(() => {})
-              .finally(() => log('ui', `khởi động: ${parts.join(', ')}; vào app sau ${shownAt}ms (${why}); phiên phát nhạc ${Date.now() - s0}ms (chạy nền sau khi vào app) · bộ nhớ JS ${h0 || '?'} → ${heapMB() || '?'}`));
-          } catch {}
+              .finally(() => {
+                clearTimeout(bootSafety);
+                markBootSettled();
+                log('ui', `khởi động: ${parts.join(', ')}; vào app sau ${shownAt}ms (${why}); phiên phát nhạc ${Date.now() - s0}ms (chạy nền sau khi vào app) · bộ nhớ JS ${h0 || '?'} → ${heapMB() || '?'}`);
+              });
+          } catch {
+            clearTimeout(bootSafety);
+            markBootSettled();
+          }
         });
       }, 1200);
     };

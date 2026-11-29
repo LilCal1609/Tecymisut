@@ -46,7 +46,7 @@ import { useCoverTint } from '../coverTint';
 //  - bộ Ocean: bong bóng oxy như bể cá + vài chú cá bơi qua lại
 //  - bộ Latte: hạt cà phê trôi lững lờ khắp màn hình
 // Không chạy (không tốn pin) khi: bộ màu khác, đã tắt, đang mở Player (paused), hoặc app đang ở nền.
-export function AmbientEffect({ paused }: { paused?: boolean }) {
+export function AmbientEffect({ paused, hidden }: { paused?: boolean; hidden?: boolean }) {
   const { theme } = useTheme();
   // Chỉ dừng khi app thật sự chạy nền. Kéo thanh thông báo / Trung tâm điều khiển chỉ làm app "tạm mất tập trung"
   // (inactive): trước đây cũng tắt hẳn hiệu ứng nên hạt biến mất rồi hiện lại từ đầu → giờ vẫn chạy tiếp
@@ -65,13 +65,14 @@ export function AmbientEffect({ paused }: { paused?: boolean }) {
       if (timer) clearTimeout(timer);
     };
   }, []);
-  const running = !paused && active;
+  const running = !paused && !hidden && active;
   const effect = pickEffect(theme);
   if (!effect) return null;
-  // Đóng player: trước đây lớp hiệu ứng được dựng lại từ đầu → luồng JS khựng ~300ms mỗi lần. Giờ chỉ tạm dừng và ẩn đi
+  // Khi player đang thu nhỏ (paused=true, hidden=false): giữ nguyên khung hình tĩnh cuối cùng (opacity=1) để nền không bị
+  // nháy trắng/trống mà GPU không phải vẽ hạt mới mỗi khung; chỉ ẩn hẳn (opacity=0) khi player đã che kín toàn màn (hidden=true)
   return (
     <RunningContext.Provider value={running}>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: running ? 1 : 0 }]}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: hidden || !active ? 0 : 1 }]}>
         {effect}
       </View>
     </RunningContext.Provider>

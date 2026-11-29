@@ -10,6 +10,8 @@ import RAnimated, { Easing as REasing, FadeInDown, FadeInUp, FadeOutDown, FadeOu
 import { useDockCollapse } from '../components/dockCollapse';
 import { BlurView } from 'expo-blur';
 import { useGlass, GlassFill, glassShadow } from '../components/Glass';
+import { SmartImage } from '../components/Cover';
+import { Freeze } from '../components/Freeze';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeProvider';
@@ -352,7 +354,7 @@ export function SearchScreen() {
                       style={[styles.topCard, { backgroundColor: theme.colors.surface }]}
                     >
                       {top.thumb ? (
-                        <Image source={{ uri: top.thumb }} style={{ width: 84, height: 84, borderRadius: top.kind === 'artist' ? 42 : 6 }} />
+                        <SmartImage url={top.thumb} size={180} style={{ width: 84, height: 84, borderRadius: top.kind === 'artist' ? 42 : 6 }} />
                       ) : (
                         <View style={{ width: 84, height: 84, borderRadius: 6, backgroundColor: theme.colors.skeleton }} />
                       )}
@@ -401,48 +403,57 @@ export function SearchScreen() {
 
     </>
   );
-  const browse = (
-    <>
+  const openGenre = React.useCallback(
+    (title: string, params: string, color: string) => push({ type: 'genre', title, params, color }),
+    [push]
+  );
+  const runSearchRef = useRef(runSearch);
+  runSearchRef.current = runSearch;
+  const runGenreFallback = React.useCallback((title: string) => runSearchRef.current(title, 'all', true), []);
+  const browse = useMemo(
+    () => (
+      <>
+        {/* Thể loại & tâm trạng của YouTube Music: bấm vào mở trang thể loại (các playlist đúng thể loại đó) */}
+        {genreList.groups ? (
+          genreList.groups.map((grp, gi) => (
+            <View key={`${gi}:${grp.title}`}>
+              <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>
+                {grp.title || tr('search.browseAll')}
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
+                {grp.items.map((g) => (
+                  <GenreTile
+                    key={g.params}
+                    title={g.title}
+                    color={g.color}
+                    params={g.params}
+                    width={tileW}
+                    height={tileH}
+                    onOpenGenre={openGenre}
+                  />
+                ))}
+              </View>
+            </View>
+          ))
+        ) : genreList.failed ? (
+          // Không tải được (mất mạng...): ô cố định, bấm vào thì tìm theo tên
           <>
-            {/* Thể loại & tâm trạng của YouTube Music: bấm vào mở trang thể loại (các playlist đúng thể loại đó) */}
-            {genreList.groups ? (
-              genreList.groups.map((grp, gi) => (
-                <View key={`${gi}:${grp.title}`}>
-                  <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>
-                    {grp.title || tr('search.browseAll')}
-                  </Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
-                    {grp.items.map((g) => (
-                      <GenreTile
-                        key={g.params}
-                        title={g.title}
-                        color={g.color}
-                        width={tileW}
-                        height={tileH}
-                        onPress={() => push({ type: 'genre', title: g.title, params: g.params, color: g.color })}
-                      />
-                    ))}
-                  </View>
-                </View>
-              ))
-            ) : genreList.failed ? (
-              // Không tải được (mất mạng...): ô cố định, bấm vào thì tìm theo tên
-              <>
-                <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>{tr('search.browseAll')}</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
-                  {genres.map((g) => (
-                    <GenreTile key={g.id} title={g.title} color={g.color} width={tileW} height={tileH} onPress={() => runSearch(g.title)} />
-                  ))}
-                </View>
-              </>
-            ) : (
-              <>
-                <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>{tr('search.browseAll')}</Text>
-                <ActivityIndicator color={textSecondary} style={{ marginTop: 12 }} />
-              </>
-            )}
+            <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>{tr('search.browseAll')}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
+              {genres.map((g) => (
+                <GenreTile key={g.id} title={g.title} color={g.color} width={tileW} height={tileH} onFallbackSearch={runGenreFallback} />
+              ))}
+            </View>
           </>
-    </>
+        ) : (
+          <>
+            <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 28, marginBottom: 14 }}>{tr('search.browseAll')}</Text>
+            <ActivityIndicator color={textSecondary} style={{ marginTop: 12 }} />
+          </>
+        )}
+      </>
+    ),
+    [genreList.groups, genreList.failed, text, textSecondary, tr, tileW, tileH, openGenre, runGenreFallback]
   );
   const suggestions = (
           // ---------- Đang gõ: gợi ý ----------
@@ -468,7 +479,7 @@ export function SearchScreen() {
                 style={styles.row}
               >
                 {it.thumb ? (
-                  <Image source={{ uri: it.thumb }} style={[styles.cover, { borderRadius: it.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
+                  <SmartImage url={it.thumb} size={120} style={[styles.cover, { borderRadius: it.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
                 ) : (
                   <View style={[styles.cover, { borderRadius: it.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]}>
                     <Ionicons name={it.kind === 'artist' ? 'person' : 'musical-notes'} size={22} color={textSecondary} />
@@ -532,7 +543,7 @@ export function SearchScreen() {
         users.map((u) => (
           <Pressable key={u.id} onPress={() => push({ type: 'user', id: u.id })} style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
             <View style={[styles.cover, { borderRadius: 28, backgroundColor: u.color, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }]}>
-              {u.avatar ? <Image source={{ uri: u.avatar }} style={StyleSheet.absoluteFill} /> : <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>{u.name.slice(0, 1).toUpperCase()}</Text>}
+              {u.avatar ? <SmartImage url={u.avatar} size={120} style={StyleSheet.absoluteFill} /> : <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>{u.name.slice(0, 1).toUpperCase()}</Text>}
             </View>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={{ color: text, fontSize: 16, fontWeight: '700' }}>
@@ -604,7 +615,11 @@ export function SearchScreen() {
               return vids.map((t, i) => (
                 <Stagger key={`ytv-${t.id}`} i={i}>
                   <Pressable onPress={() => playTrack(t, vids)} onLongPress={() => songMenu(t)} style={styles.row}>
-                    <Image source={{ uri: t.thumb }} style={[styles.ytThumb, { backgroundColor: theme.colors.surface }]} />
+                    {t.thumb ? (
+                      <SmartImage url={t.thumb} size={240} style={[styles.ytThumb, { backgroundColor: theme.colors.surface }]} />
+                    ) : (
+                      <View style={[styles.ytThumb, { backgroundColor: theme.colors.surface }]} />
+                    )}
                     <View style={{ flex: 1 }}>
                       <Text numberOfLines={2} style={{ color: t.id === track.id ? accentText : text, fontSize: 15, fontWeight: '600' }}>{t.title}</Text>
                       <Text numberOfLines={1} style={{ color: textSecondary, fontSize: 13, marginTop: 2 }}>
@@ -641,7 +656,11 @@ export function SearchScreen() {
               const head = (label: string, force = false) => (all || force) && <Text style={[styles.sectionHead, { color: text }]}>{label}</Text>;
               const songRow = (t: Track, label: string) => (
                 <Pressable key={`yt-${t.id}`} onPress={() => playTrack(t, playable)} onLongPress={() => songMenu(t)} style={styles.row}>
-                  <Image source={{ uri: t.thumb }} style={[styles.cover, { backgroundColor: theme.colors.surface, borderRadius: 4 }]} />
+                  {t.thumb ? (
+                    <SmartImage url={t.thumb} size={120} style={[styles.cover, { backgroundColor: theme.colors.surface, borderRadius: 4 }]} />
+                  ) : (
+                    <View style={[styles.cover, { backgroundColor: theme.colors.surface, borderRadius: 4 }]} />
+                  )}
                   <View style={{ flex: 1 }}>
                     <Text numberOfLines={1} style={{ color: t.id === track.id ? accentText : text, fontSize: 16, fontWeight: '600' }}>
                       {t.title}
@@ -659,7 +678,7 @@ export function SearchScreen() {
               const cardRow = (c: Card) => (
                 <Pressable key={`${c.kind}-${c.id}`} onPress={() => openCard(c)} style={styles.row}>
                   {c.thumb ? (
-                    <Image source={{ uri: c.thumb }} style={[styles.cover, { borderRadius: c.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
+                    <SmartImage url={c.thumb} size={120} style={[styles.cover, { borderRadius: c.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
                   ) : (
                     <View style={[styles.cover, { borderRadius: c.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]}>
                       <Ionicons name={c.kind === 'artist' ? 'person' : 'disc'} size={22} color={textSecondary} />
@@ -694,7 +713,7 @@ export function SearchScreen() {
                   {libs.map((r) => (
                     <Pressable key={`lib-${r.key}`} onPress={() => openLib(r)} style={styles.row}>
                       {r.thumb ? (
-                        <Image source={{ uri: r.thumb }} style={[styles.cover, { borderRadius: r.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
+                        <SmartImage url={r.thumb} size={120} style={[styles.cover, { borderRadius: r.kind === 'artist' ? 28 : 4, backgroundColor: theme.colors.surface }]} />
                       ) : (
                         <View style={[styles.cover, { borderRadius: r.kind === 'artist' ? 28 : 4, backgroundColor: r.kind === 'liked' ? '#5B3CC4' : theme.colors.surface }]}>
                           <Ionicons name={r.kind === 'liked' ? 'heart' : r.kind === 'album' ? 'disc' : r.kind === 'artist' ? 'person' : 'musical-notes'} size={22} color={r.kind === 'liked' ? 'rgba(255,255,255,0.85)' : textSecondary} />
@@ -717,8 +736,10 @@ export function SearchScreen() {
 
   const resultsBody = userMode ? usersBody : musicBody;
 
+  const showBrowse = !showHistory && !searching;
   // Màn hình ngang: trái = tiêu đề + ô tìm kiếm (+ các mục lọc Tất cả / Bài hát... và kết quả hàng đầu khi đã tìm),
   // phải = phần còn lại (thể loại, gợi ý khi đang gõ, danh sách kết quả). Mỗi bên cuộn riêng
+  // Giữ sống khối `browse` (~60 ô thể loại) bằng display: 'none' + Freeze thay vì tháo/dựng lại mỗi lần chạm ô tìm kiếm
   if (landscape) {
     const topCard = !userMode && showResults && resultsReady && results && kind === 'all' && results.top
       ? renderTop(results.top, [...results.songs, ...results.videos].map(toTrack))
@@ -736,7 +757,18 @@ export function SearchScreen() {
           </>
         }
         right={
-          showHistory ? <View style={{ marginTop: -22 }}>{historyList}</View> : !searching ? <View style={{ marginTop: -28 }} onLayout={(e) => setRightW(e.nativeEvent.layout.width)}>{browse}</View> : !showResults ? <View style={{ marginTop: -12 }}>{suggestions}</View> : <View style={{ gap: 4 }}>{resultsBody}</View>
+          <View onLayout={(e) => setRightW(e.nativeEvent.layout.width)}>
+            <View style={{ marginTop: -28, display: showBrowse ? 'flex' : 'none' }}>
+              <Freeze freeze={!showBrowse}>{browse}</Freeze>
+            </View>
+            {showHistory ? (
+              <View style={{ marginTop: -22 }}>{historyList}</View>
+            ) : searching && !showResults ? (
+              <View style={{ marginTop: -12 }}>{suggestions}</View>
+            ) : searching ? (
+              <View style={{ gap: 4 }}>{resultsBody}</View>
+            ) : null}
+          </View>
         }
       />
     );
@@ -759,28 +791,26 @@ export function SearchScreen() {
 
         {/* chạm vào chỗ trống bên dưới ô tìm kiếm → thôi tìm (cất bàn phím, lịch sử thu lại) */}
         <Pressable onPress={blurSearch} accessible={false} style={{ minHeight: 400 }}>
-        {showHistory ? (
-          <RAnimated.View
-            key="history"
-            entering={searchAnim.current ? FadeInDown.duration(240).delay(60).easing(EASE_OUT) : undefined}
-            exiting={FadeOutUp.duration(190).easing(EASE_IN_OUT)}
-          >
-            {historyList}
-          </RAnimated.View>
-        ) : !searching ? (
-          <RAnimated.View
-            key="browse"
-            entering={searchAnim.current ? FadeInUp.duration(300).delay(110).easing(EASE_OUT) : undefined}
-            exiting={FadeOutDown.duration(200).easing(EASE_IN_OUT)}
-          >
-            {browse}
-          </RAnimated.View>
-        ) : !showResults ? suggestions : (
-          <View style={{ marginTop: 14, gap: 4 }}>
-            {chipRow}
-            {resultsBody}
+          {/* Khối thể loại luôn được giữ trên cây (ẩn tức thì bằng display: none + đóng băng) để bật/tắt bàn phím không phải tháo/dựng ~60 ô */}
+          <View style={{ display: showBrowse ? 'flex' : 'none' }}>
+            <Freeze freeze={!showBrowse}>{browse}</Freeze>
           </View>
-        )}
+          {showHistory ? (
+            <RAnimated.View
+              key="history"
+              entering={searchAnim.current ? FadeInDown.duration(220).delay(40).easing(EASE_OUT) : undefined}
+              exiting={FadeOutUp.duration(160).easing(EASE_IN_OUT)}
+            >
+              {historyList}
+            </RAnimated.View>
+          ) : searching && !showResults ? (
+            suggestions
+          ) : searching ? (
+            <View style={{ marginTop: 14, gap: 4 }}>
+              {chipRow}
+              {resultsBody}
+            </View>
+          ) : null}
         </Pressable>
       </RAnimated.View>
     </RAnimated.ScrollView>
@@ -816,38 +846,85 @@ const rgbOf = (hex: string) => {
   return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
 };
 
-// Ô thể loại kiểu "kính màu": kính pha màu thể loại (độ trong theo thanh "Độ mờ kính", vẫn giữ đủ màu để nhận ra),
-// viền sáng cùng màu, biểu tượng phát sáng ở góc
-function GenreTile({ title, color, width, height, onPress }: { title: string; color: string; width: number; height: number; onPress: () => void }) {
+// Ô thể loại kiểu "kính màu" rút gọn nhẹ: gộp nền kính + màu loang thể loại trong 1 lớp cắt duy nhất (bỏ BlurView / MaskedView /
+// textShadowRadius nặng lặp lại 60 lần) + bọc React.memo để gõ chữ không phải vẽ lại lưới thể loại.
+const GenreTile = React.memo(function GenreTile({
+  title,
+  color,
+  params,
+  width,
+  height,
+  onOpenGenre,
+  onFallbackSearch,
+}: {
+  title: string;
+  color: string;
+  params?: string;
+  width: number;
+  height: number;
+  onOpenGenre?: (title: string, params: string, color: string) => void;
+  onFallbackSearch?: (title: string) => void;
+}) {
   const { theme } = useTheme();
   const glass = useGlass();
   const rgb = rgbOf(color);
   const dark = theme.colors.glassTint === 'dark';
+  const pop = theme.style === 'pop';
+  const handlePress = React.useCallback(() => {
+    if (params && onOpenGenre) onOpenGenre(title, params, color);
+    else onFallbackSearch?.(title);
+  }, [title, params, color, onOpenGenre, onFallbackSearch]);
+  const baseBg = `rgba(${theme.colors.glassRgb},${Math.min(0.88, 0.28 + 0.35 * glass.level).toFixed(2)})`;
   return (
-    <ScalePressable onPress={onPress} style={[styles.tile, { width, height }, glassShadow(1, !dark)]}>
-      {/* tấm kính như dock (nổi trên nền, có bóng đổ), màu thể loại loang nhẹ từ góc trên trái thay vì phủ đặc
-          → vẫn thấy chất kính, nhận ra thể loại qua sắc màu + viền + biểu tượng */}
-      <GlassFill radius={TILE_R} solid={0.5} slab />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: TILE_R, borderCurve: 'continuous', overflow: 'hidden' }]}>
-        <LinearGradient
-          colors={[`rgba(${rgb},${glass.alpha(dark ? 0.42 : 0.5, dark ? 0.58 : 0.66).toFixed(2)})`, `rgba(${rgb},${dark ? 0.1 : 0.14})`, `rgba(${rgb},0)`]}
-          locations={[0, 0.55, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: TILE_R, borderCurve: 'continuous', borderWidth: 1, borderColor: `rgba(${rgb},0.55)` }]} />
-      <Text numberOfLines={2} style={[styles.tileTitle, { color: dark ? '#FFFFFF' : theme.colors.text }]}>{title}</Text>
+    <ScalePressable onPress={handlePress} style={[styles.tile, { width, height }, glassShadow(1, !dark)]}>
+      {pop ? (
+        <GlassFill radius={TILE_R} solid={0.5} slab />
+      ) : (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: TILE_R,
+              borderCurve: 'continuous',
+              overflow: 'hidden',
+              backgroundColor: baseBg,
+              borderWidth: 1,
+              borderColor: `rgba(${rgb},0.52)`,
+              borderTopColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.72)',
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[`rgba(${rgb},${glass.alpha(dark ? 0.44 : 0.52, dark ? 0.6 : 0.68).toFixed(2)})`, `rgba(${rgb},${dark ? 0.12 : 0.16})`, `rgba(${rgb},0.02)`]}
+            locations={[0, 0.58, 1]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      )}
+      {pop && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: TILE_R, borderCurve: 'continuous', overflow: 'hidden' }]}>
+          <LinearGradient
+            colors={[`rgba(${rgb},0.55)`, `rgba(${rgb},0.14)`, `rgba(${rgb},0)`]}
+            locations={[0, 0.55, 1]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      )}
+      <Text numberOfLines={2} style={[styles.tileTitle, { color: dark && !pop ? '#FFFFFF' : theme.colors.text }]}>{title}</Text>
       <Ionicons
         name={iconFor(title)}
         size={34}
-        color={dark ? `rgb(${rgb})` : '#FFFFFF'}
-        style={{ position: 'absolute', right: 12, bottom: 10, textShadowColor: `rgba(${rgb},0.9)`, textShadowRadius: 12 }}
+        color={dark && !pop ? `rgb(${rgb})` : pop ? theme.colors.text : '#FFFFFF'}
+        style={{ position: 'absolute', right: 12, bottom: 10, opacity: pop ? 0.82 : 0.94 }}
       />
     </ScalePressable>
   );
-}
+});
 
 const TILE_R = 18;
 const styles = StyleSheet.create({

@@ -350,7 +350,7 @@ function MyPlaylists() {
           p.id,
           p.title,
           () => push({ type: 'collection', source: 'local', kind: 'playlist', id: p.id, title: p.title, thumb: p.thumb }),
-          p.thumb ? <Image source={{ uri: p.thumb }} style={styles.chipCover} /> : iconCover('musical-notes', theme.colors.skeleton, theme.colors.textSecondary)
+          p.thumb ? <SmartImage url={p.thumb} size={120} style={styles.chipCover} /> : iconCover('musical-notes', theme.colors.skeleton, theme.colors.textSecondary)
         )
       )}
       {lists.length < 7 &&
@@ -408,22 +408,22 @@ function Recent({ list }: { list?: boolean }) {
   const { theme } = useTheme();
   const t = useT();
   const dbv = useDbVersion();
-  const [ver, setVer] = useState(0);
-  const items = useMemo(() => getRecent(12), [ver]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useMemo(() => getRecent(12), [dbv]);
+  const [shown, setShown] = useState<RecentItem[]>(() => latest);
   const sig = (l: RecentItem[]) => l.map((r) => `${r.kind}:${r.id}`).join('|');
-  const stale = sig(latest) !== sig(items);
+  const stale = sig(latest) !== sig(shown);
   // Chưa có mục nào thì hiện ngay khi có (không bắt bấm ↻ cho lần đầu)
   useEffect(() => {
-    if (!items.length && latest.length) setVer((v) => v + 1);
-  }, [latest]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!shown.length && latest.length) setShown(latest);
+  }, [latest, shown.length]);
+  const items = shown;
   const rowRef = useRef<ScrollViewRef>(null);
   const spin = useSharedValue(0);
   const spinStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.value * 360}deg` }] }));
   const reload = () => {
     spin.value = 0;
     spin.value = withTiming(1, { duration: 500 });
-    setVer((v) => v + 1);
+    setShown(latest);
     rowRef.current?.scrollTo({ x: 0, animated: true });
   };
   const { open } = useOpenContext();
@@ -709,7 +709,7 @@ function Trending() {
                   onLongPress={() => songMenu(s)}
                   style={[styles.rankRow, popRow(s.id === track.id, accent), { flex: 1, marginVertical: 0 }]}
                 >
-                  {s.thumb ? <Image source={{ uri: s.thumb }} style={[styles.rankThumb, popThumb()]} /> : <View style={[styles.rankThumb, { backgroundColor: surface }, popThumb()]} />}
+                  {s.thumb ? <SmartImage url={s.thumb} size={120} style={[styles.rankThumb, popThumb()]} /> : <View style={[styles.rankThumb, { backgroundColor: surface }, popThumb()]} />}
                   <View style={{ flex: 1 }}>
                     <Text numberOfLines={1} style={{ color: s.id === track.id ? theme.colors.onAccent : text, fontSize: 15, fontWeight: '800' }}>{s.title}</Text>
                     <Text numberOfLines={1} style={{ color: s.id === track.id ? theme.colors.onAccent : textSecondary, fontSize: 13 }}>{s.artist}</Text>
@@ -727,7 +727,7 @@ function Trending() {
               style={styles.rankRow}
             >
               <Text style={{ width: 26, color: i < 3 ? accentText : textSecondary, fontSize: 16, fontWeight: '800', textAlign: 'center' }}>{i + 1}</Text>
-              {s.thumb ? <Image source={{ uri: s.thumb }} style={styles.rankThumb} /> : <View style={[styles.rankThumb, { backgroundColor: surface }]} />}
+              {s.thumb ? <SmartImage url={s.thumb} size={120} style={styles.rankThumb} /> : <View style={[styles.rankThumb, { backgroundColor: surface }]} />}
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={{ color: s.id === track.id ? accentText : text, fontSize: 15, fontWeight: '600' }}>{s.title}</Text>
                 <Text numberOfLines={1} style={{ color: textSecondary, fontSize: 13 }}>{s.artist}</Text>
