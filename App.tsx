@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { installAppLog, log, previousSession, setLogContext } from './src/data/applog';
+import { flushLog, installAppLog, log, previousSession, setLogContext } from './src/data/applog';
 import { reportPreviousRun } from './src/data/blackbox';
 import { beginMotion, endMotion, JankMonitor, setPerfInfo, useRenderProbe, heapMB } from './src/components/JankMonitor';
 import { updateCoverTint } from './src/theme/coverTint';
@@ -9,7 +9,7 @@ import { AppleDock } from './src/components/AppleDock';
 import { AppleDockLand } from './src/components/AppleDockLand';
 import { ZyxDock } from './src/components/ZyxDock';
 import { OfflineBanner } from './src/components/OfflineBanner';
-import { ActivityIndicator, Animated, Platform, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ScreenSizeProvider } from './src/components/ScreenSize';
@@ -555,8 +555,40 @@ installDeviceReport();
 // Black box: if the previous run crashed or was killed in the foreground, send its log (after startup settles)
 setTimeout(() => void reportPreviousRun(previousSession), 4000);
 
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { err: string | null }> {
+  state: { err: string | null } = { err: null };
+  static getDerivedStateFromError(e: unknown) {
+    return { err: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+  }
+  componentDidCatch(e: unknown, info: React.ErrorInfo) {
+    try {
+      const msg = e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e);
+      log('error', `LỖI GIAO DIỆN: ${msg.slice(0, 600)}\n${(info?.componentStack ?? '').slice(0, 300)}`);
+      flushLog();
+    } catch {}
+  }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <View style={{ flex: 1, backgroundColor: '#0E0E12', alignItems: 'center', justifyContent: 'center', padding: 28 }}>
+        <Text style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '800', marginBottom: 10 }}>Đã xảy ra lỗi hiển thị</Text>
+        <Text style={{ color: '#B3B3B3', fontSize: 13, textAlign: 'center', marginBottom: 20 }} selectable>
+          {this.state.err}
+        </Text>
+        <Pressable
+          onPress={() => this.setState({ err: null })}
+          style={{ backgroundColor: '#1DB954', paddingHorizontal: 22, paddingVertical: 11, borderRadius: 20 }}
+        >
+          <Text style={{ color: '#000000', fontWeight: '800', fontSize: 15 }}>Thử lại</Text>
+        </Pressable>
+      </View>
+    );
+  }
+}
+
 export default function App() {
   return (
+    <AppErrorBoundary>
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ScreenSizeProvider>
@@ -580,5 +612,6 @@ export default function App() {
         </ScreenSizeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+    </AppErrorBoundary>
   );
 }

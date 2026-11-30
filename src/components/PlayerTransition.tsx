@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { InteractionManager, Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { onBootSettled } from '../music/lazy';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -420,16 +420,27 @@ export function PlayerTransition({ open, onClose, onClosed, onOpened, onReopen, 
   }, []);
   useEffect(() => {
     if (mounted) return setFrozen(false);
-    // Đợi lúc người dùng ngừng tương tác (đổi tab, cuộn...) rồi mới đóng băng cây NowPlayingScreen, tránh khựng 1–2s lúc vừa đóng player rồi bấm dock
-    let task: { cancel: () => void } | null = null;
+    // Đợi lúc luồng JS rảnh (người dùng ngừng bấm/cuộn) rồi mới đóng băng cây NowPlayingScreen;
+    // dùng requestIdleCallback thay cho InteractionManager (đã bị gỡ bỏ từ React Native 0.87+)
+    let idleId: number | null = null;
     const id = setTimeout(() => {
-      task = InteractionManager.runAfterInteractions(() => {
-        if (!mountedRef.current) setFrozen(true);
-      });
+      const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number }).requestIdleCallback;
+      if (ric) {
+        idleId = ric(
+          () => {
+            idleId = null;
+            if (!mountedRef.current) setFrozen(true);
+          },
+          { timeout: 1500 }
+        );
+      } else if (!mountedRef.current) {
+        setFrozen(true);
+      }
     }, 1000);
     return () => {
       clearTimeout(id);
-      task?.cancel();
+      const cic = (globalThis as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback;
+      if (idleId !== null && cic) cic(idleId);
     };
   }, [mounted]);
   useEffect(() => {

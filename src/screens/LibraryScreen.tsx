@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useActionSheet } from '../components/ActionSheet';
 import { useOffline } from '../data/net';
-import { isDownloaded, setOnlyDownloaded, useDownloads, useOnlyDownloaded } from '../data/downloads';
+import { setOnlyDownloaded, useDownloadVersion, useOnlyDownloaded } from '../data/downloads';
 import { getDownloadedContainers, useDbVersion } from '../data/db';
 import { Alert, Image, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { holdPortrait, releasePortrait } from '../data/images';
@@ -201,7 +201,7 @@ export function LibraryScreen() {
   const onlyDl = useOnlyDownloaded() || offlineNow;
   const enter = useRotateEnter();
   useRenderProbe('Thư viện', { theme, landscape, t, profile, pad, width, height, library, push, onlyDl });
-  const dlVer = useDownloads(); // tải xong / xoá bài thì vẽ lại, danh sách lọc theo trạng thái mới
+  const dlVer = useDownloadVersion(); // tải xong / xoá bài thì vẽ lại, danh sách lọc theo trạng thái mới
   const dbv = useDbVersion();
   const dlContainers = useMemo(() => (onlyDl ? getDownloadedContainers() : null), [onlyDl, dbv, dlVer]);
   const baseItems = useMemo(() => {

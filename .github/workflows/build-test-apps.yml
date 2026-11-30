@@ -49,6 +49,8 @@ jobs:
           distribution: zulu
           java-version: 17
       - run: npm ci
+      - name: Kiểm tra kiểu TypeScript
+        run: npx tsc --noEmit
       - name: Kênh cập nhật
         if: contains(github.event.head_commit.message, '[release]')
         run: node scripts/ci/set-channel.js production
@@ -95,6 +97,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Kiểm tra kiểu TypeScript
+        run: npx tsc --noEmit
       - name: Kênh cập nhật
         if: contains(github.event.head_commit.message, '[release]')
         run: node scripts/ci/set-channel.js production
@@ -219,6 +223,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Kiểm tra kiểu TypeScript
+        run: npx tsc --noEmit
       - name: ZYX Beta variant
         if: github.ref_name == 'beta'
         run: node scripts/ci/beta-variant.js

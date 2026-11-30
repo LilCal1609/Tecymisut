@@ -49,6 +49,7 @@ function open(): DB | null {
   db = SQLite.openDatabaseSync('zyx.db');
   db.execSync(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS tracks (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
       album TEXT, duration REAL NOT NULL DEFAULT 0, thumb TEXT
